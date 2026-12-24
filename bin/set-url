@@ -1,0 +1,21 @@
+#!/bin/bash
+# set-url 'https://...'   save a new URL and show it
+# set-url                 print the current URL
+set -euo pipefail
+[ "$EUID" -eq 0 ] || exec sudo -n /usr/local/bin/set-url "$@"
+
+file=/etc/screen/url
+if [ $# -eq 0 ]; then cat "$file"; exit; fi
+
+if [ $# -ne 1 ] || [[ ! $1 =~ ^https?://[^[:space:]]+$ ]]; then
+  echo "Usage: set-url 'https://example.com/page?a=1&b=2'" >&2
+  exit 1
+fi
+
+tmp=$(mktemp /etc/screen/url.XXXXXX)
+printf '%s\n' "$1" > "$tmp"
+chown root:kiosk "$tmp"
+chmod 640 "$tmp"
+mv "$tmp" "$file"
+systemctl restart screen
+echo "Now showing: $1"

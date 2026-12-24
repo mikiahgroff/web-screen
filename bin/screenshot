@@ -1,0 +1,13 @@
+#!/bin/bash
+# Send a PNG of the screen to stdout: ssh screen1 screenshot > screen1.png
+set -euo pipefail
+if [ -t 1 ]; then echo "Usage: ssh screen1 screenshot > screen1.png" >&2; exit 1; fi
+[ "$EUID" -eq 0 ] || exec sudo -n /usr/local/bin/screenshot
+
+run=/run/user/$(id -u kiosk)
+for s in "$run"/wayland-*; do
+  [ -S "$s" ] || continue
+  exec runuser -u kiosk -- env XDG_RUNTIME_DIR="$run" WAYLAND_DISPLAY="${s##*/}" grim -
+done
+echo "The screen isn't running. Check: systemctl status screen" >&2
+exit 1

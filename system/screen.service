@@ -1,0 +1,25 @@
+[Unit]
+Description=Full-screen web page
+Wants=dbus.socket systemd-logind.service network-online.target
+After=dbus.socket systemd-logind.service systemd-user-sessions.service network-online.target getty@tty1.service
+Conflicts=getty@tty1.service
+StartLimitIntervalSec=0
+
+[Service]
+User=kiosk
+PAMName=screen
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+ExecStart=/usr/local/bin/start-screen
+ExecStop=+/usr/local/bin/stop-screen
+Restart=always
+RestartSec=2
+TimeoutStopSec=15
+
+[Install]
+WantedBy=graphical.target

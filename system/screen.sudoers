@@ -1,0 +1,1 @@
+%kiosk-admin ALL=(root) NOPASSWD: /usr/local/bin/set-url, /usr/local/bin/restart-screen, /usr/local/bin/screenshot

@@ -1,0 +1,27 @@
+#!/bin/bash
+# Started by screen.service. Opens the saved URL full screen.
+set -u
+url=$(cat /etc/screen/url)
+profile="$HOME/chromium"
+
+# Give the network up to 30 seconds, then start anyway.
+for _ in {1..15}; do
+  curl -s -o /dev/null --max-time 2 "$url" && break
+  sleep 2
+done
+
+# Locks left by a power cut can stop Chromium from opening.
+rm -f "$profile"/Singleton*
+
+exec cage -s -- chromium \
+  --kiosk \
+  --ozone-platform=wayland \
+  --user-data-dir="$profile" \
+  --password-store=basic \
+  --no-first-run \
+  --no-default-browser-check \
+  --noerrdialogs \
+  --hide-crash-restore-bubble \
+  --disable-features=Translate \
+  --autoplay-policy=no-user-gesture-required \
+  "$url"
