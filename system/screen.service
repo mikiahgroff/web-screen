@@ -1,5 +1,5 @@
 [Unit]
-Description=Full-screen web page
+Description=Full-screen web pages
 Wants=dbus.socket systemd-logind.service network-online.target
 After=dbus.socket systemd-logind.service systemd-user-sessions.service network-online.target getty@tty1.service
 Conflicts=getty@tty1.service

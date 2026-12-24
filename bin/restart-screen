@@ -1,6 +1,22 @@
 #!/bin/bash
-# Restart the browser on the same URL.
+# restart-screen          restart everything
+# restart-screen DP-1     restart the page on one monitor
 set -euo pipefail
-[ "$EUID" -eq 0 ] || exec sudo -n /usr/local/bin/restart-screen
-systemctl restart screen
-echo "Restarted"
+[ "$EUID" -eq 0 ] || exec sudo -n /usr/local/bin/restart-screen "$@"
+
+if [ $# -eq 0 ]; then
+  systemctl restart screen
+  echo "Restarted"
+  exit
+fi
+
+port=$1
+file=/run/user/$(id -u kiosk)/pages/$port.pid
+if [[ ! $port =~ ^[A-Za-z0-9-]+$ ]] || [ ! -f "$file" ]; then
+  echo "No page is open on '$port'. To list monitors: screens" >&2
+  exit 1
+fi
+
+# run-pages opens it again once it has closed.
+run-as-kiosk close-page "$port" "$(cat "$file")"
+echo "Restarted $port"

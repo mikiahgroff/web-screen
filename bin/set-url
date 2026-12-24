@@ -1,21 +1,60 @@
 #!/bin/bash
-# set-url 'https://...'   save a new URL and show it
-# set-url                 print the current URL
+# set-url                       print the main page
+# set-url 'https://...'         change the main page
+# set-url DP-1 'https://...'    give one monitor its own page
+# set-url DP-1 main             put that monitor back on the main page
 set -euo pipefail
 [ "$EUID" -eq 0 ] || exec sudo -n /usr/local/bin/set-url "$@"
 
-file=/etc/screen/url
-if [ $# -eq 0 ]; then cat "$file"; exit; fi
-
-if [ $# -ne 1 ] || [[ ! $1 =~ ^https?://[^[:space:]]+$ ]]; then
-  echo "Usage: set-url 'https://example.com/page?a=1&b=2'" >&2
+usage() {
+  echo "Usage: set-url [PORT] 'https://example.com/page?a=1&b=2'" >&2
+  echo "To list monitors: screens" >&2
   exit 1
+}
+
+if [ $# -eq 0 ]; then cat /etc/screen/url; exit; fi
+[ $# -le 2 ] || usage
+port=
+if [ $# -eq 2 ]; then port=$1; shift; fi
+url=$1
+
+pages=/run/user/$(id -u kiosk)/pages
+if [ -n "$port" ]; then
+  [[ $port =~ ^[A-Za-z0-9-]+$ ]] || usage
+  # Any port the PC has will do, even if its monitor is off right now.
+  if [ ! -f "$pages/$port.pid" ] && ! compgen -G "/sys/class/drm/card*-$port" > /dev/null; then
+    echo "This machine has no port called '$port'. To list monitors: screens" >&2
+    exit 1
+  fi
 fi
 
-tmp=$(mktemp /etc/screen/url.XXXXXX)
-printf '%s\n' "$1" > "$tmp"
-chown root:kiosk "$tmp"
-chmod 640 "$tmp"
-mv "$tmp" "$file"
-systemctl restart screen
-echo "Now showing: $1"
+file=/etc/screen/${port:+$port.}url
+if [ -n "$port" ] && [ "$url" = main ]; then
+  rm -f "$file"
+else
+  [[ $url =~ ^https?://[^[:space:]]+$ ]] || usage
+  tmp=$(mktemp /etc/screen/tmp.XXXXXX)
+  printf '%s\n' "$url" > "$tmp"
+  chown root:kiosk "$tmp"
+  chmod 640 "$tmp"
+  mv "$tmp" "$file"
+fi
+
+if [ ! -d "$pages" ]; then
+  systemctl restart screen
+elif [ -n "$port" ]; then
+  # Nothing to restart if that monitor is off.
+  if [ -f "$pages/$port.pid" ]; then restart-screen "$port" > /dev/null; fi
+else
+  # Leave monitors that have their own page alone.
+  for pid in "$pages"/*.pid; do
+    [ -f "$pid" ] || continue
+    p=$(basename "$pid" .pid)
+    if [ -f "/etc/screen/$p.url" ]; then
+      echo "$p keeps its own page"
+    else
+      restart-screen "$p" > /dev/null
+    fi
+  done
+fi
+echo "Now showing${port:+ on $port}: $url"

@@ -1,0 +1,15 @@
+#!/bin/bash
+# List the connected monitors and the page on each.
+set -euo pipefail
+[ "$EUID" -eq 0 ] || exec sudo -n /usr/local/bin/screens
+
+run-as-kiosk swaymsg -t get_outputs |
+  jq -r '.[] | select(.active) | "\(.name)\t\(.make) \(.model)"' |
+  while IFS=$'\t' read -r port monitor; do
+    if [ -f "/etc/screen/$port.url" ]; then
+      page=$(cat "/etc/screen/$port.url")
+    else
+      page="$(cat /etc/screen/url) (main page)"
+    fi
+    printf '%-10s %s\n%-10s %s\n' "$port" "$page" "" "$monitor"
+  done

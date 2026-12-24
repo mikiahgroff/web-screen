@@ -1,0 +1,10 @@
+#!/bin/bash
+# Used by the other commands: run something inside the screen's session.
+set -euo pipefail
+env=/run/user/$(id -u kiosk)/pages/env
+if [ ! -f "$env" ]; then
+  echo "The screen isn't running. Check: systemctl status screen" >&2
+  exit 1
+fi
+# shellcheck disable=SC2016
+exec runuser -u kiosk -- sh -c '. "$0"; exec "$@"' "$env" "$@"

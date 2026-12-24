@@ -1,0 +1,84 @@
+#!/bin/bash
+# Started by sway. Keeps one Chromium open on each connected monitor.
+# A monitor shows /etc/screen/PORT.url if there is one, or /etc/screen/url.
+set -u
+state=$XDG_RUNTIME_DIR/pages
+rm -rf "$state"
+mkdir -p "$state"
+# Lets run-as-kiosk reach this session.
+printf 'export %s=%q\n' XDG_RUNTIME_DIR "$XDG_RUNTIME_DIR" \
+  WAYLAND_DISPLAY "$WAYLAND_DISPLAY" SWAYSOCK "$SWAYSOCK" > "$state/env"
+
+declare -A pids=()
+
+open_page() {
+  local port=$1 url profile=$HOME/chromium-$1
+  url=$(cat "/etc/screen/$port.url" 2> /dev/null || cat /etc/screen/url)
+
+  # Give the network up to 30 seconds, then start anyway.
+  for _ in {1..15}; do
+    curl -s -o /dev/null --max-time 2 "$url" && break
+    sleep 2
+  done
+
+  # Locks left by a power cut can stop Chromium from opening.
+  rm -f "$profile"/Singleton*
+
+  exec chromium \
+    --kiosk \
+    --ozone-platform=wayland \
+    --class="screen-$port" \
+    --user-data-dir="$profile" \
+    --password-store=basic \
+    --no-first-run \
+    --no-default-browser-check \
+    --noerrdialogs \
+    --hide-crash-restore-bubble \
+    --disable-features=Translate \
+    --autoplay-policy=no-user-gesture-required \
+    "$url"
+}
+
+close_all() {
+  trap "" TERM
+  local port closing=()
+  for port in "${!pids[@]}"; do
+    close-page "$port" "${pids[$port]}" &
+    closing+=($!)
+  done
+  [ ${#closing[@]} -eq 0 ] || wait "${closing[@]}"
+  exit 0
+}
+trap close_all TERM
+
+while outputs=$(swaymsg -t get_outputs); do
+  ports=$(jq -r '.[] | select(.active) | .name' <<< "$outputs" | sort)
+
+  for port in $ports; do
+    pid=${pids[$port]:-}
+    if [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null; then continue; fi
+
+    # Version 1 had a single profile. The first monitor takes it over, so
+    # it stays signed in.
+    if [ -d "$HOME/chromium" ] && [ ! -e "$HOME/chromium-$port" ]; then
+      mv "$HOME/chromium" "$HOME/chromium-$port"
+    fi
+
+    if [ -z "$pid" ]; then
+      swaymsg -q "workspace $port output $port; assign [app_id=\"^screen-$port\$\"] workspace $port"
+    fi
+    swaymsg -q "focus output $port; workspace $port"
+    open_page "$port" &
+    pids[$port]=$!
+    echo $! > "$state/$port.pid"
+  done
+
+  # Close the page of a monitor that was unplugged, so it can't cover another.
+  for port in "${!pids[@]}"; do
+    grep -qxF -- "$port" <<< "$ports" && continue
+    if kill -0 "${pids[$port]}" 2> /dev/null; then close-page "$port" "${pids[$port]}"; fi
+  done
+
+  sleep 2 &
+  wait $!
+done

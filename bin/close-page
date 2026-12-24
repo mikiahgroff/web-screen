@@ -1,0 +1,12 @@
+#!/bin/bash
+# close-page PORT PID     used by run-pages and restart-screen
+# Closes the window instead of signalling Chromium, which would lose any
+# sign-in from the last 30 seconds. Forces it if it's stuck.
+set -u
+swaymsg -q "[app_id=\"^screen-$1\$\"] kill" 2> /dev/null || kill "$2" 2> /dev/null
+for _ in {1..50}; do
+  kill -0 "$2" 2> /dev/null || exit 0
+  sleep 0.1
+done
+kill -KILL "$2" 2> /dev/null
+exit 0

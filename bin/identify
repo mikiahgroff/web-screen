@@ -1,0 +1,12 @@
+#!/bin/bash
+# Show each monitor's port name across its top for 20 seconds.
+set -euo pipefail
+[ "$EUID" -eq 0 ] || exec sudo -n /usr/local/bin/identify
+
+ports=$(run-as-kiosk swaymsg -t get_outputs | jq -r '.[] | select(.active) | .name')
+for port in $ports; do
+  run-as-kiosk timeout 20 swaynag --output "$port" --layer overlay \
+    --font 'DejaVu Sans 80' --message "$port" --dismiss-button ' ' > /dev/null 2>&1 &
+done
+echo "Showing names for 20 seconds: ${ports//$'\n'/ }"
+wait || true

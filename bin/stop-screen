@@ -1,7 +1,8 @@
 #!/bin/bash
 # Closes Chromium cleanly so it saves cookies and site data before a restart.
-pkill -TERM -o -u kiosk -x chromium || exit 0
-for _ in {1..50}; do
+# The second pkill is for version 1, still running until the reboot after an upgrade.
+pkill -TERM -u kiosk -x run-pages || pkill -TERM -o -u kiosk -x chromium || exit 0
+for _ in {1..80}; do
   pgrep -u kiosk -x chromium > /dev/null || exit 0
   sleep 0.1
 done
