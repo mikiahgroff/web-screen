@@ -1,48 +1,97 @@
 #!/bin/bash
-# For x86 mini PCs running Debian 12 or 13 with no desktop. Installs everything it needs.
-# Usage: sudo bash install.sh 'https://example.com/page' [ssh-user]
+# Turns an x86 PC running Debian 12 or 13 into a full-screen web page.
+# Run as any user:
+#   bash -c "$(wget -nv -O- https://raw.githubusercontent.com/mikiahgroff/web-screen/main/install.sh)"
 # Safe to run again.
 set -euo pipefail
-cd "$(dirname "$0")"
+repo=mikiahgroff/web-screen
 
 die() { echo "Error: $*" >&2; exit 1; }
 
-[ "$EUID" -eq 0 ] || die "run it with sudo: sudo bash install.sh 'https://example.com/page'"
-url=${1:-}
-[[ $url =~ ^https?://[^[:space:]]+$ ]] || die "give a web address: sudo bash install.sh 'https://example.com/page'"
-. /etc/os-release
-[ "${ID:-}" = debian ] || die "this needs Debian 12 or 13"
-case "${VERSION_ID:-}" in 12|13) ;; *) die "this needs Debian 12 or 13" ;; esac
-[ "$(dpkg --print-architecture)" = amd64 ] || die "this needs a 64-bit x86 PC"
-[ ! -e /etc/systemd/system/display-manager.service ] || die "a desktop is installed. Use Debian without one"
+main() {
+  local url=${1:-} admin=${2:-} tmp dm
 
-# The person who will SSH in: second argument, or whoever ran sudo, or the first normal user.
-admin=${2:-${SUDO_USER:-}}
-if [ -z "$admin" ] || [ "$admin" = root ]; then admin=$(id -nu 1000 2>/dev/null || true); fi
-[ -n "$admin" ] && id "$admin" > /dev/null 2>&1 || die "name the SSH user as the second argument"
+  . /etc/os-release
+  [ "${ID:-}" = debian ] || die "this needs Debian 12 or 13"
+  case "${VERSION_ID:-}" in 12|13) ;; *) die "this needs Debian 12 or 13" ;; esac
+  [ "$(dpkg --print-architecture)" = amd64 ] || die "this needs a 64-bit x86 PC"
 
-apt-get update
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-  cage chromium grim curl ca-certificates sudo openssh-server procps \
-  dbus libpam-systemd libgl1-mesa-dri fonts-dejavu-core fonts-noto-color-emoji
+  while [[ ! $url =~ ^https?://[^[:space:]]+$ ]]; do
+    [ -z "$url" ] || echo "That needs to start with http:// or https:// and have no spaces."
+    read -rp "Web address to show: " url || die "no web address given"
+  done
 
-id kiosk > /dev/null 2>&1 || useradd --system --create-home --home-dir /var/lib/kiosk --shell /usr/sbin/nologin kiosk
-usermod -aG video,render,input kiosk
-groupadd -f kiosk-admin
-usermod -aG kiosk-admin "$admin"
+  tmp=$(mktemp -d)
+  # shellcheck disable=SC2064
+  trap "rm -rf '$tmp'" EXIT
 
-install -m 755 bin/* /usr/local/bin/
-install -m 644 system/screen.service /etc/systemd/system/screen.service
-install -m 644 system/screen.pam /etc/pam.d/screen
-visudo -cf system/screen.sudoers > /dev/null
-install -m 440 system/screen.sudoers /etc/sudoers.d/screen
-install -d -m 755 /etc/screen
+  # Not root yet: fetch this script again and run it as root.
+  if [ "$EUID" -ne 0 ]; then
+    wget -nv -O "$tmp/install.sh" "https://raw.githubusercontent.com/$repo/main/install.sh"
+    if command -v sudo > /dev/null && id -nG | grep -qw sudo; then
+      echo "Enter your password if asked."
+      sudo bash "$tmp/install.sh" "$url" "$(id -un)"
+    else
+      echo "Enter the root password you chose when installing Debian."
+      su - root -c "$(printf '%q ' bash "$tmp/install.sh" "$url" "$(id -un)")"
+    fi
+    return
+  fi
 
-systemctl daemon-reload
-systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
-systemctl set-default graphical.target
-systemctl enable screen
-/usr/local/bin/set-url "$url"
-echo
-echo "Done. Now run: sudo reboot"
-echo "To change the page later, connect as: $admin@$(hostname -I | awk '{print $1}')"
+  # The account you'll use over SSH.
+  [ -n "$admin" ] || admin=${SUDO_USER:-}
+  if [ -z "$admin" ] || [ "$admin" = root ]; then admin=$(id -nu 1000 2> /dev/null || true); fi
+  id "${admin:-?}" > /dev/null 2>&1 || die "couldn't find a normal user account on this machine"
+
+  echo "Installing. This takes a few minutes."
+  if [ -f /etc/apt/sources.list ]; then sed -i 's/^deb cdrom:/# &/' /etc/apt/sources.list; fi
+  apt-get update
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    cage chromium grim curl wget ca-certificates sudo openssh-server procps \
+    dbus libpam-systemd libgl1-mesa-dri fonts-dejavu-core fonts-noto-color-emoji
+
+  wget -nv -O "$tmp/src.tar.gz" "https://github.com/$repo/archive/refs/heads/main.tar.gz"
+  mkdir "$tmp/src"
+  tar -xzf "$tmp/src.tar.gz" -C "$tmp/src" --strip-components=1
+  cd "$tmp/src"
+
+  id kiosk > /dev/null 2>&1 || useradd --system --create-home --home-dir /var/lib/kiosk --shell /usr/sbin/nologin kiosk
+  usermod -aG video,render,input kiosk
+  groupadd -f kiosk-admin
+  usermod -aG kiosk-admin "$admin"
+
+  visudo -cf system/screen.sudoers > /dev/null
+  install -m 755 bin/* /usr/local/bin/
+  install -m 644 system/screen.service /etc/systemd/system/screen.service
+  install -m 644 system/screen.pam /etc/pam.d/screen
+  install -m 440 system/screen.sudoers /etc/sudoers.d/screen
+  install -d -m 755 /etc/screen
+  printf '%s\n' "$url" > /etc/screen/url
+  chown root:kiosk /etc/screen/url
+  chmod 640 /etc/screen/url
+
+  # If Debian was installed with a desktop, stop it from starting at boot.
+  # It isn't closed now, because this may be running in one of its windows.
+  dm=/etc/systemd/system/display-manager.service
+  if [ -L "$dm" ]; then
+    name=$(basename "$(readlink -f "$dm")")
+    rm -f "$dm"
+    if [ "$name" != null ]; then systemctl mask "$name"; fi
+  fi
+
+  systemctl daemon-reload
+  systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
+  systemctl set-default graphical.target
+  systemctl enable screen ssh
+
+  echo
+  echo "Done. This machine will show: $url"
+  echo "To change it later, connect from your computer with:"
+  echo "  ssh $admin@$(hostname -I | awk '{print $1}')"
+  echo "Restarting in 15 seconds. Press Ctrl+C to restart later."
+  sleep 15
+  systemctl reboot
+}
+
+# Everything is in main, so a cut-off download runs nothing.
+main "$@"
